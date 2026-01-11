@@ -120,6 +120,14 @@ export interface Position {
   readonly rowIdx: number;
 }
 
+export interface CellRange {
+  readonly startIdx: number;
+  readonly startRowIdx: number;
+  readonly endIdx: number;
+  readonly endRowIdx: number;
+}
+
+
 export interface RenderCellProps<TRow, TSummaryRow = unknown> {
   column: CalculatedColumn<TRow, TSummaryRow>;
   row: TRow;

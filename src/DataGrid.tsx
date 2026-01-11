@@ -47,6 +47,7 @@ import type {
   CellMouseEventHandler,
   CellNavigationMode,
   CellPasteArgs,
+  CellRange,
   CellSelectArgs,
   Column,
   ColumnOrColumnGroup,
@@ -113,6 +114,8 @@ export interface DataGridHandle {
   selectCell: (position: Position, options?: SelectCellOptions) => void;
   /** Clear the current cell selection */
   clearSelection: () => void;
+  /** Set the selected range */
+  setSelectedRange: (range: CellRange | null) => void;
 }
 
 type SharedDivProps = Pick<
@@ -210,6 +213,10 @@ export interface DataGridProps<R, SR = unknown, K extends Key = Key> extends Sha
   >;
   /** Function called whenever cell selection is changed */
   onSelectedCellChange?: Maybe<(args: CellSelectArgs<NoInfer<R>, NoInfer<SR>>) => void>;
+  /** Range of selected cells */
+  selectedRange?: Maybe<CellRange>;
+  /** Callback triggered when the selected range changes */
+  onSelectedRangeChange?: Maybe<(range: CellRange | null) => void>;
   /** Callback triggered when the grid is scrolled */
   onScroll?: Maybe<(event: React.UIEvent<HTMLDivElement>) => void>;
   /** Callback triggered when column is resized */
@@ -278,6 +285,8 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
     onCellContextMenu,
     onCellKeyDown,
     onSelectedCellChange,
+    selectedRange,
+    onSelectedRangeChange,
     onScroll,
     onColumnResize,
     onColumnsReorder,
@@ -336,6 +345,8 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
   const [scrollToPosition, setScrollToPosition] = useState<PartialPosition | null>(null);
   const [shouldFocusCell, setShouldFocusCell] = useState(false);
   const [previousRowIdx, setPreviousRowIdx] = useState(-1);
+  const [isDragSelecting, setIsDragSelecting] = useState(false);
+  const dragStartPositionRef = useRef<Position | null>(null);
 
   const isColumnWidthsControlled =
     columnWidthsRaw != null && onColumnWidthsChangeRaw != null && !isColumnResizing;
@@ -552,6 +563,9 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
       selectCell,
       clearSelection() {
         setSelectedPosition({ idx: -1, rowIdx: minRowIdx - 1, mode: 'SELECT' });
+      },
+      setSelectedRange(range: CellRange | null) {
+        onSelectedRangeChange?.(range);
       }
     })
   );
@@ -1362,6 +1376,49 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
           gridRef={gridRef}
         />
       )}
+
+      {/* Range selection overlay */}
+      {selectedRange && (() => {
+        const minIdx = Math.min(selectedRange.startIdx, selectedRange.endIdx);
+        const maxIdx = Math.max(selectedRange.startIdx, selectedRange.endIdx);
+        const minRowIdx = Math.min(selectedRange.startRowIdx, selectedRange.endRowIdx);
+        const maxRowIdx = Math.max(selectedRange.startRowIdx, selectedRange.endRowIdx);
+
+        // Calculate position based on column widths and row heights
+        let left = 0;
+        let width = 0;
+        for (let i = 0; i < columns.length; i++) {
+          const col = columns[i];
+          const colWidth = typeof col.width === 'number' ? col.width : 100;
+          if (i < minIdx) {
+            left += colWidth;
+          }
+          if (i >= minIdx && i <= maxIdx) {
+            width += colWidth;
+          }
+        }
+
+        const rowHeightValue = typeof rowHeight === 'number' ? rowHeight : 35;
+        const top = headerRowsHeight + minRowIdx * rowHeightValue;
+        const height = (maxRowIdx - minRowIdx + 1) * rowHeightValue;
+
+        return (
+          <div
+            className="rdg-range-selection-overlay"
+            style={{
+              position: 'absolute',
+              left: `${left}px`,
+              top: `${top}px`,
+              width: `${width}px`,
+              height: `${height}px`,
+              border: '2px solid #3b82f6',
+              backgroundColor: 'rgba(59, 130, 246, 0.1)',
+              pointerEvents: 'none',
+              zIndex: 2
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }
