@@ -1273,8 +1273,21 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
   }
 
   // Keep the state and prop in sync
-  if (isColumnWidthsControlled && columnWidthsInternal !== columnWidthsRaw) {
-    setColumnWidthsInternal(columnWidthsRaw);
+  // Use value comparison for Maps, not reference comparison, to avoid unnecessary re-renders
+  if (isColumnWidthsControlled) {
+    let needsSync = columnWidthsInternal.size !== columnWidthsRaw.size;
+    if (!needsSync) {
+      for (const [key, val] of columnWidthsRaw) {
+        const internalVal = columnWidthsInternal.get(key);
+        if (!internalVal || internalVal.width !== val.width) {
+          needsSync = true;
+          break;
+        }
+      }
+    }
+    if (needsSync) {
+      setColumnWidthsInternal(columnWidthsRaw);
+    }
   }
 
   let templateRows = `repeat(${headerRowsCount}, ${headerRowHeight}px)`;
