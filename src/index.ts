@@ -27,6 +27,7 @@ export type {
   CellMouseEvent,
   CellPasteArgs,
   CellRange,
+  CellRangeInfo,
   CellRendererProps,
   CellSelectArgs,
   ColSpanArgs,

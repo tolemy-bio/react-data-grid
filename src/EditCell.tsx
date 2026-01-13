@@ -1,7 +1,8 @@
-import { useEffectEvent, useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { css } from 'ecij';
 
 import { createCellEvent, getCellClassname, getCellStyle, onEditorNavigation } from './utils';
+import { useLatestFunc } from './hooks';
 import type {
   CellKeyboardEvent,
   CellRendererProps,
@@ -81,7 +82,7 @@ export default function EditCell<R, SR>({
   // We need to prevent the `useLayoutEffect` from cleaning up between re-renders,
   // as `onWindowCaptureMouseDown` might otherwise miss valid mousedown events.
   // To that end we instead access the latest props via useLatestFunc.
-  const commitOnOutsideMouseDown = useEffectEvent(() => {
+  const commitOnOutsideMouseDown = useLatestFunc(() => {
     onClose(true, false);
   });
 

@@ -44,6 +44,7 @@ import type {
   CellCopyArgs,
   CellKeyboardEvent,
   CellKeyDownArgs,
+  CellMouseEvent,
   CellMouseEventHandler,
   CellNavigationMode,
   CellPasteArgs,
@@ -347,6 +348,7 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
   const [previousRowIdx, setPreviousRowIdx] = useState(-1);
   const [isDragSelecting, setIsDragSelecting] = useState(false);
   const dragStartPositionRef = useRef<Position | null>(null);
+  const gridElementRef = useRef<HTMLDivElement | null>(null);
 
   const isColumnWidthsControlled =
     columnWidthsRaw != null && onColumnWidthsChangeRaw != null && !isColumnResizing;
@@ -495,6 +497,17 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
   const scrollHeight =
     headerRowHeight + totalRowHeight + summaryRowsHeight + horizontalScrollbarHeight;
 
+  // Wrap onCellMouseDown to handle range selection
+  const handleCellMouseDown: CellMouseEventHandler<R, SR> = (args, event) => {
+    // Handle range selection if enabled - this must run first to prevent default
+    if (onSelectedRangeChange) {
+      handleRangeSelectionMouseDown(args, event);
+    }
+
+    // Call the original handler if provided
+    onCellMouseDown?.(args, event);
+  };
+
   /**
    * The identity of the wrapper function is stable so it won't break memoization
    */
@@ -502,7 +515,7 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
   const handleColumnResizeEndLatest = useLatestFunc(handleColumnResizeEnd);
   const onColumnsReorderLastest = useLatestFunc(onColumnsReorder);
   const onSortColumnsChangeLatest = useLatestFunc(onSortColumnsChange);
-  const onCellMouseDownLatest = useLatestFunc(onCellMouseDown);
+  const onCellMouseDownLatest = useLatestFunc(handleCellMouseDown);
   const onCellClickLatest = useLatestFunc(onCellClick);
   const onCellDoubleClickLatest = useLatestFunc(onCellDoubleClick);
   const onCellContextMenuLatest = useLatestFunc(onCellContextMenu);
@@ -822,6 +835,83 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
     }
   }
 
+  // Range selection drag handlers
+  function handleRangeSelectionMouseDown(
+    args: { rowIdx: number; column: { idx: number } },
+    event: CellMouseEvent
+  ) {
+    // Only handle if range selection is enabled
+    if (!onSelectedRangeChange) {
+      return;
+    }
+
+    // Only handle left mouse button
+    if (event.buttons !== 1) {
+      return;
+    }
+    
+    // Prevent the default cell selection
+    event.preventGridDefault();
+
+    // Start range selection
+    const startPos = { rowIdx: args.rowIdx, idx: args.column.idx };
+    dragStartPositionRef.current = startPos;
+    setIsDragSelecting(true);
+
+    // Set initial range (single cell)
+    onSelectedRangeChange({
+      startRowIdx: startPos.rowIdx,
+      startIdx: startPos.idx,
+      endRowIdx: startPos.rowIdx,
+      endIdx: startPos.idx
+    });
+
+    // Add window-level mouse move and up handlers
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!dragStartPositionRef.current) return;
+
+      const gridEl = gridRef.current;
+      if (!gridEl) return;
+
+      // Find the cell under the cursor
+      const target = document.elementFromPoint(e.clientX, e.clientY);
+      if (!target) return;
+
+      const cell = target.closest('[role="gridcell"]') as HTMLElement;
+      if (!cell || !gridEl.contains(cell)) return;
+
+      const ariaColIndex = cell.getAttribute('aria-colindex');
+      const row = cell.closest('[role="row"]') as HTMLElement;
+      const ariaRowIndex = row?.getAttribute('aria-rowindex');
+
+      if (!ariaColIndex || !ariaRowIndex) return;
+
+      const colIdx = parseInt(ariaColIndex, 10) - 1; // aria is 1-based
+      const rowIdx = parseInt(ariaRowIndex, 10) - headerAndTopSummaryRowsCount - 1;
+
+      // Only update if within data rows
+      if (rowIdx < 0 || rowIdx >= rows.length) return;
+      if (colIdx < 0 || colIdx >= columns.length) return;
+
+      onSelectedRangeChange({
+        startRowIdx: dragStartPositionRef.current.rowIdx,
+        startIdx: dragStartPositionRef.current.idx,
+        endRowIdx: rowIdx,
+        endIdx: colIdx
+      });
+    };
+
+    const handleMouseUp = () => {
+      dragStartPositionRef.current = null;
+      setIsDragSelecting(false);
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+  }
+
   /**
    * utils
    */
@@ -1053,7 +1143,8 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
         //
         // Otherwise commitEditorChanges may be called before the cell state is changed to
         // SELECT and this results in onRowChange getting called twice.
-        flushSync(() => {
+        // Use queueMicrotask instead of flushSync to avoid errors when called from lifecycle methods
+        queueMicrotask(() => {
           updateRow(column, selectedPosition.rowIdx, row);
           closeEditor(shouldFocusCell);
         });
@@ -1166,7 +1257,8 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
           lastFrozenColumnIndex,
           onRowChange: handleFormatterRowChangeLatest,
           selectCell: selectCellLatest,
-          selectedCellEditor: getCellEditor(rowIdx)
+          selectedCellEditor: getCellEditor(rowIdx),
+          selectedRange: selectedRange ?? undefined
         })
       );
     }
@@ -1376,49 +1468,6 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
           gridRef={gridRef}
         />
       )}
-
-      {/* Range selection overlay */}
-      {selectedRange && (() => {
-        const minIdx = Math.min(selectedRange.startIdx, selectedRange.endIdx);
-        const maxIdx = Math.max(selectedRange.startIdx, selectedRange.endIdx);
-        const minRowIdx = Math.min(selectedRange.startRowIdx, selectedRange.endRowIdx);
-        const maxRowIdx = Math.max(selectedRange.startRowIdx, selectedRange.endRowIdx);
-
-        // Calculate position based on column widths and row heights
-        let left = 0;
-        let width = 0;
-        for (let i = 0; i < columns.length; i++) {
-          const col = columns[i];
-          const colWidth = typeof col.width === 'number' ? col.width : 100;
-          if (i < minIdx) {
-            left += colWidth;
-          }
-          if (i >= minIdx && i <= maxIdx) {
-            width += colWidth;
-          }
-        }
-
-        const rowHeightValue = typeof rowHeight === 'number' ? rowHeight : 35;
-        const top = headerRowsHeight + minRowIdx * rowHeightValue;
-        const height = (maxRowIdx - minRowIdx + 1) * rowHeightValue;
-
-        return (
-          <div
-            className="rdg-range-selection-overlay"
-            style={{
-              position: 'absolute',
-              left: `${left}px`,
-              top: `${top}px`,
-              width: `${width}px`,
-              height: `${height}px`,
-              border: '2px solid #3b82f6',
-              backgroundColor: 'rgba(59, 130, 246, 0.1)',
-              pointerEvents: 'none',
-              zIndex: 2
-            }}
-          />
-        );
-      })()}
     </div>
   );
 }

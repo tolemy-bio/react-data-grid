@@ -127,6 +127,26 @@ export interface CellRange {
   readonly endRowIdx: number;
 }
 
+/**
+ * Computed cell range info for determining CSS classes.
+ * All values relative to the normalized (min/max) bounds.
+ */
+export interface CellRangeInfo {
+  /** Whether the cell is within the selected range */
+  readonly isInRange: boolean;
+  /** Whether this is the top-left corner cell of the range */
+  readonly isRangeStart: boolean;
+  /** Whether this is the bottom-right corner cell of the range */
+  readonly isRangeEnd: boolean;
+  /** Whether this cell is on the top edge of the range */
+  readonly isTopEdge: boolean;
+  /** Whether this cell is on the bottom edge of the range */
+  readonly isBottomEdge: boolean;
+  /** Whether this cell is on the left edge of the range */
+  readonly isLeftEdge: boolean;
+  /** Whether this cell is on the right edge of the range */
+  readonly isRightEdge: boolean;
+}
 
 export interface RenderCellProps<TRow, TSummaryRow = unknown> {
   column: CalculatedColumn<TRow, TSummaryRow>;
@@ -189,6 +209,8 @@ export interface CellRendererProps<TRow, TSummaryRow> extends BaseCellRendererPr
   isDraggedOver: boolean;
   isCellSelected: boolean;
   onRowChange: (column: CalculatedColumn<TRow, TSummaryRow>, newRow: TRow) => void;
+  /** Range selection info for applying CSS classes */
+  rangeInfo?: CellRangeInfo;
 }
 
 export type CellEvent<E extends React.SyntheticEvent<HTMLDivElement>> = E & {
@@ -262,6 +284,8 @@ export interface RenderRowProps<TRow, TSummaryRow = unknown> extends BaseRenderR
   selectedCellEditor: ReactElement<RenderEditCellProps<TRow>> | undefined;
   onRowChange: (column: CalculatedColumn<TRow, TSummaryRow>, rowIdx: number, newRow: TRow) => void;
   rowClass: Maybe<(row: TRow, rowIdx: number) => Maybe<string>>;
+  /** Selected cell range for range selection styling */
+  selectedRange?: CellRange;
 }
 
 export interface RowsChangeData<R, SR = unknown> {

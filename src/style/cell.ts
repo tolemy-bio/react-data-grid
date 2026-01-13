@@ -72,3 +72,26 @@ export const cellDragHandleFrozenClassname = css`
 `;
 
 export const cellDragHandleClassname = `rdg-cell-drag-handle ${cellDragHandle}`;
+
+// Range selection styles
+const cellRangeSelected = css`
+  @layer rdg.Cell {
+    background-color: rgba(59, 130, 246, 0.1);
+  }
+`;
+
+export const cellRangeSelectedClassname = `rdg-cell-range-selected ${cellRangeSelected}`;
+
+// Edge classes are just markers - actual styling is done via CSS overrides
+// that can properly combine multiple edges using box-shadow
+const cellRangeEdgeTop = css``;
+export const cellRangeEdgeTopClassname = `rdg-cell-range-edge-top ${cellRangeEdgeTop}`;
+
+const cellRangeEdgeBottom = css``;
+export const cellRangeEdgeBottomClassname = `rdg-cell-range-edge-bottom ${cellRangeEdgeBottom}`;
+
+const cellRangeEdgeLeft = css``;
+export const cellRangeEdgeLeftClassname = `rdg-cell-range-edge-left ${cellRangeEdgeLeft}`;
+
+const cellRangeEdgeRight = css``;
+export const cellRangeEdgeRightClassname = `rdg-cell-range-edge-right ${cellRangeEdgeRight}`;

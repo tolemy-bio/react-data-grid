@@ -4,6 +4,13 @@ import { css } from 'ecij';
 import { useRovingTabIndex } from './hooks';
 import { createCellEvent, getCellClassname, getCellStyle, isCellEditableUtil } from './utils';
 import type { CellMouseEventHandler, CellRendererProps } from './types';
+import {
+  cellRangeSelectedClassname,
+  cellRangeEdgeTopClassname,
+  cellRangeEdgeBottomClassname,
+  cellRangeEdgeLeftClassname,
+  cellRangeEdgeRightClassname
+} from './style/cell';
 
 const cellDraggedOver = css`
   @layer rdg.Cell {
@@ -31,6 +38,7 @@ function Cell<R, SR>({
   onCellContextMenu,
   onRowChange,
   selectCell,
+  rangeInfo,
   style,
   ...props
 }: CellRendererProps<R, SR>) {
@@ -40,11 +48,17 @@ function Cell<R, SR>({
   className = getCellClassname(
     column,
     {
-      [cellDraggedOverClassname]: isDraggedOver
+      [cellDraggedOverClassname]: isDraggedOver,
+      [cellRangeSelectedClassname]: rangeInfo?.isInRange ?? false,
+      [cellRangeEdgeTopClassname]: rangeInfo?.isTopEdge ?? false,
+      [cellRangeEdgeBottomClassname]: rangeInfo?.isBottomEdge ?? false,
+      [cellRangeEdgeLeftClassname]: rangeInfo?.isLeftEdge ?? false,
+      [cellRangeEdgeRightClassname]: rangeInfo?.isRightEdge ?? false
     },
     typeof cellClass === 'function' ? cellClass(row) : cellClass,
     className
   );
+
   const isEditable = isCellEditableUtil(column, row);
 
   function selectCellWrapper(enableEditor?: boolean) {

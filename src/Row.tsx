@@ -1,7 +1,7 @@
 import { memo, useMemo } from 'react';
 
 import { RowSelectionContext, useLatestFunc, type RowSelectionContextValue } from './hooks';
-import { classnames, getColSpan, getRowStyle } from './utils';
+import { classnames, getCellRangeInfo, getColSpan, getRowStyle } from './utils';
 import type { CalculatedColumn, RenderRowProps } from './types';
 import { useDefaultRenderers } from './DataGridDefaultRenderersContext';
 import { rowClassname, rowSelectedClassname } from './style/row';
@@ -25,6 +25,7 @@ function Row<R, SR>({
   rowClass,
   onRowChange,
   selectCell,
+  selectedRange,
   style,
   ...props
 }: RenderRowProps<R, SR>) {
@@ -56,6 +57,9 @@ function Row<R, SR>({
 
     const isCellSelected = selectedCellIdx === idx;
 
+    // Compute range info for this cell
+    const rangeInfo = getCellRangeInfo(rowIdx, idx, selectedRange);
+
     if (isCellSelected && selectedCellEditor) {
       cells.push(selectedCellEditor);
     } else {
@@ -72,7 +76,8 @@ function Row<R, SR>({
           onCellDoubleClick,
           onCellContextMenu,
           onRowChange: handleRowChange,
-          selectCell
+          selectCell,
+          rangeInfo
         })
       );
     }

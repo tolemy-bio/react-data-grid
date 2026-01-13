@@ -4,6 +4,7 @@ export * from './colSpanUtils';
 export * from './domUtils';
 export * from './eventUtils';
 export * from './keyboardUtils';
+export * from './rangeUtils';
 export * from './renderMeasuringCells';
 export * from './selectedCellUtils';
 export * from './styleUtils';
