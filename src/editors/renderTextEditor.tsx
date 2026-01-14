@@ -44,11 +44,15 @@ export default function textTextEditor<TRow, TSummaryRow>({
   onRowChange,
   onClose
 }: RenderEditCellProps<TRow, TSummaryRow>) {
+  const cellValue = row[column.key as keyof TRow]
+  // Convert null/undefined to empty string for input value prop
+  const inputValue = cellValue != null ? String(cellValue) : ''
+  
   return (
     <input
       className={textEditorClassname}
       ref={autoFocusAndSelect}
-      value={row[column.key as keyof TRow] as unknown as string}
+      value={inputValue}
       onChange={(event) => onRowChange({ ...row, [column.key]: event.target.value })}
       onBlur={() => onClose(true, false)}
     />
