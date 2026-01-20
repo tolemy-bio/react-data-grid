@@ -349,6 +349,9 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
   const [isDragSelecting, setIsDragSelecting] = useState(false);
   const dragStartPositionRef = useRef<Position | null>(null);
   const gridElementRef = useRef<HTMLDivElement | null>(null);
+  const [isRangeFillDragging, setRangeFillDragging] = useState(false);
+  const [rangeFillPreview, setRangeFillPreview] = useState<CellRange | null>(null);
+  const rangeFillPreviewRef = useRef<CellRange | null>(null);
 
   const isColumnWidthsControlled =
     columnWidthsRaw != null && onColumnWidthsChangeRaw != null && !isColumnResizing;
@@ -378,7 +381,8 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
     colOverscanEndIdx,
     templateColumns,
     layoutCssVars,
-    totalFrozenColumnWidth
+    totalFrozenColumnWidth,
+    columnMetrics
   } = useCalculatedColumns({
     rawColumns,
     defaultColumnOptions,
@@ -912,6 +916,167 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
     window.addEventListener('mouseup', handleMouseUp);
   }
 
+  // Range fill drag handlers
+  function handleRangeFillMouseDown(event: React.MouseEvent) {
+    if (!onFill || !onSelectedRangeChange || !selectedRange) return;
+    
+    // Only handle left mouse button
+    if (event.buttons !== 1) return;
+    
+    event.preventDefault();
+    event.stopPropagation();
+    
+    // Capture the selected range at drag start (normalized so start <= end)
+    const dragStartRange = {
+      startRowIdx: Math.min(selectedRange.startRowIdx, selectedRange.endRowIdx),
+      endRowIdx: Math.max(selectedRange.startRowIdx, selectedRange.endRowIdx),
+      startIdx: Math.min(selectedRange.startIdx, selectedRange.endIdx),
+      endIdx: Math.max(selectedRange.startIdx, selectedRange.endIdx),
+    };
+    
+    setRangeFillDragging(true);
+    setRangeFillPreview(dragStartRange);
+    rangeFillPreviewRef.current = dragStartRange;
+    
+    const handleMouseMove = (e: MouseEvent) => {
+      const gridEl = gridRef.current;
+      if (!gridEl) return;
+      
+      // Find the cell under the cursor
+      const target = document.elementFromPoint(e.clientX, e.clientY);
+      if (!target) return;
+      
+      const cell = target.closest('[role="gridcell"]') as HTMLElement;
+      if (!cell || !gridEl.contains(cell)) return;
+      
+      const ariaColIndex = cell.getAttribute('aria-colindex');
+      const row = cell.closest('[role="row"]') as HTMLElement;
+      const ariaRowIndex = row?.getAttribute('aria-rowindex');
+      
+      if (!ariaColIndex || !ariaRowIndex) return;
+      
+      const colIdx = parseInt(ariaColIndex, 10) - 1; // aria is 1-based
+      const rowIdx = parseInt(ariaRowIndex, 10) - headerAndTopSummaryRowsCount - 1;
+      
+      // Allow dragging down or right (expand the selection)
+      const newEndRowIdx = Math.max(rowIdx, dragStartRange.endRowIdx);
+      const newEndColIdx = Math.max(colIdx, dragStartRange.endIdx);
+      
+      // Only update if we're expanding beyond the original selection
+      if (newEndRowIdx > dragStartRange.endRowIdx || newEndColIdx > dragStartRange.endIdx) {
+        const newPreview = {
+          startRowIdx: dragStartRange.startRowIdx,
+          startIdx: dragStartRange.startIdx,
+          endRowIdx: newEndRowIdx,
+          endIdx: newEndColIdx
+        };
+        setRangeFillPreview(newPreview);
+        rangeFillPreviewRef.current = newPreview;
+      } else {
+        // Reset to original if cursor moves back
+        setRangeFillPreview(dragStartRange);
+        rangeFillPreviewRef.current = dragStartRange;
+      }
+    };
+    
+    const handleMouseUp = () => {
+      const currentPreview = rangeFillPreviewRef.current;
+      setRangeFillDragging(false);
+      
+      const hasRowExpansion = currentPreview && currentPreview.endRowIdx > dragStartRange.endRowIdx;
+      const hasColExpansion = currentPreview && currentPreview.endIdx > dragStartRange.endIdx;
+      
+      if (currentPreview && (hasRowExpansion || hasColExpansion)) {
+        // Calculate source pattern dimensions
+        const sourceRowCount = dragStartRange.endRowIdx - dragStartRange.startRowIdx + 1;
+        const sourceColCount = dragStartRange.endIdx - dragStartRange.startIdx + 1;
+        
+        const updatedRows = [...rows];
+        const allIndexes: number[] = [];
+        
+        // Collect all cell edits for batch operation
+        const cellEdits: Array<{ rowIdx: number; colIdx: number; columnKey: string; value: unknown }> = [];
+        
+        // Fill rows (tile the pattern)
+        for (let rowIdx = dragStartRange.startRowIdx; rowIdx <= currentPreview.endRowIdx; rowIdx++) {
+          // Calculate which source row to use (tiling pattern)
+          const sourceRowOffset = (rowIdx - dragStartRange.startRowIdx) % sourceRowCount;
+          const sourceRowIdx = dragStartRange.startRowIdx + sourceRowOffset;
+          const sourceRow = rows[sourceRowIdx];
+          
+          for (let colIdx = dragStartRange.startIdx; colIdx <= currentPreview.endIdx; colIdx++) {
+            // Skip cells that are within the original selection
+            const isInOriginalSelection = 
+              rowIdx >= dragStartRange.startRowIdx && rowIdx <= dragStartRange.endRowIdx &&
+              colIdx >= dragStartRange.startIdx && colIdx <= dragStartRange.endIdx;
+            
+            if (isInOriginalSelection) continue;
+            
+            // Calculate which source column to use (tiling pattern)
+            const sourceColOffset = (colIdx - dragStartRange.startIdx) % sourceColCount;
+            const sourceColIdx = dragStartRange.startIdx + sourceColOffset;
+            const sourceColumn = columns[sourceColIdx];
+            const targetColumn = columns[colIdx];
+            
+            if (!targetColumn || targetColumn.editable === false) continue;
+            if (!sourceColumn) continue;
+            
+            if (isCellEditable({ rowIdx, idx: colIdx })) {
+              // Get the source value from the tiled source cell
+              const sourceValue = sourceRow[sourceColumn.key as keyof typeof sourceRow];
+              
+              // Store the edit for batch processing
+              cellEdits.push({
+                rowIdx,
+                colIdx,
+                columnKey: targetColumn.key,
+                value: sourceValue
+              });
+              
+              // Apply the fill
+              const updatedRow = onFill({ 
+                columnKey: targetColumn.key, 
+                sourceRow: { ...sourceRow, [targetColumn.key]: sourceValue } as typeof sourceRow,
+                targetRow: updatedRows[rowIdx] 
+              });
+              
+              if (updatedRow !== updatedRows[rowIdx]) {
+                updatedRows[rowIdx] = updatedRow;
+                if (!allIndexes.includes(rowIdx)) {
+                  allIndexes.push(rowIdx);
+                }
+              }
+            }
+          }
+        }
+        
+        // Call onRowsChange with all modified rows (atomic operation)
+        if (allIndexes.length > 0 && onRowsChange) {
+          const firstColumn = columns[dragStartRange.startIdx];
+          // Pass a special marker to indicate this is a batch fill operation
+          onRowsChange(updatedRows, { 
+            indexes: allIndexes, 
+            column: firstColumn,
+            // @ts-expect-error - custom property for batch identification
+            isBatchFill: true,
+            cellCount: cellEdits.length
+          });
+        }
+        
+        // Clear selection after fill (deselect all cells)
+        onSelectedRangeChange(null);
+      }
+      
+      setRangeFillPreview(null);
+      rangeFillPreviewRef.current = null;
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+    
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+  }
+
   /**
    * utils
    */
@@ -1114,6 +1279,65 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
         onLostPointerCapture={isDragging ? handleDragHandleLostPointerCapture : undefined}
         onClick={handleDragHandleClick}
         onDoubleClick={handleDragHandleDoubleClick}
+      />
+    );
+  }
+
+  function getRangeFillHandle() {
+    // Only show fill handle when we have a range selection and onFill is provided
+    if (onFill == null || !selectedRange || !onSelectedRangeChange) {
+      return;
+    }
+
+    // Don't show if we're editing
+    if (selectedPosition.mode === 'EDIT') {
+      return;
+    }
+
+    // Get the bottom-right cell of the selection
+    const endRowIdx = Math.max(selectedRange.startRowIdx, selectedRange.endRowIdx);
+    const endColIdx = Math.max(selectedRange.startIdx, selectedRange.endIdx);
+
+    // Check if the bottom-right cell is within viewport bounds
+    if (endRowIdx < 0 || endRowIdx >= rows.length || endColIdx < 0 || endColIdx >= columns.length) {
+      return;
+    }
+
+    const column = columns[endColIdx];
+    if (!column || column.editable === false) {
+      return;
+    }
+
+    // Calculate position for the fill handle (matching selection overlay logic)
+    const endMetric = columnMetrics.get(column);
+    if (!endMetric) return;
+
+    const handleSize = 12; // Large enough to be easily visible and clickable
+    const rowTop = getRowTop(endRowIdx);
+    const rowHeight = getRowHeight(endRowIdx);
+    
+    // Position relative to grid with scroll offsets (same as selection overlay)
+    const handleLeft = endMetric.left + endMetric.width - handleSize / 2 - scrollLeft;
+    const handleTop = headerRowsHeight + (topSummaryRowsCount * summaryRowHeight) + rowTop + rowHeight - handleSize / 2 - scrollTop;
+
+    return (
+      <div
+        style={{
+          gridColumn: '1 / -1',
+          gridRow: '1 / -1',
+          position: 'relative',
+          width: handleSize,
+          height: handleSize,
+          transform: `translate(${handleLeft}px, ${handleTop}px)`,
+          backgroundColor: '#3b82f6', // Solid blue color
+          border: '2px solid white',
+          borderRadius: '2px',
+          cursor: 'crosshair',
+          zIndex: 10,
+          pointerEvents: 'auto',
+          boxShadow: '0 2px 4px rgba(0,0,0,0.4)',
+        }}
+        onMouseDown={handleRangeFillMouseDown}
       />
     );
   }
@@ -1452,6 +1676,96 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
       </DataGridDefaultRenderersContext>
 
       {getDragHandle()}
+
+      {/* Selection range overlay - animated border around selected range */}
+      {selectedRange && (() => {
+        const minIdx = Math.min(selectedRange.startIdx, selectedRange.endIdx);
+        const maxIdx = Math.max(selectedRange.startIdx, selectedRange.endIdx);
+        const minRowIdxRange = Math.min(selectedRange.startRowIdx, selectedRange.endRowIdx);
+        const maxRowIdxRange = Math.max(selectedRange.startRowIdx, selectedRange.endRowIdx);
+        
+        // Only show overlay for multi-cell selections (not single cell)
+        const isMultiCell = minIdx !== maxIdx || minRowIdxRange !== maxRowIdxRange;
+        if (!isMultiCell) return null;
+        
+        // Calculate position from column metrics
+        const startColumn = columns[minIdx];
+        const endColumn = columns[maxIdx];
+        if (!startColumn || !endColumn) return null;
+        
+        const startMetric = columnMetrics.get(startColumn);
+        const endMetric = columnMetrics.get(endColumn);
+        if (!startMetric || !endMetric) return null;
+        
+        // Use transform for smooth animation (better performance than top/left)
+        const overlayLeft = startMetric.left - scrollLeft;
+        const overlayTop = headerRowsHeight + (topSummaryRowsCount * summaryRowHeight) + getRowTop(minRowIdxRange) - scrollTop;
+        const overlayWidth = endMetric.left + endMetric.width - startMetric.left;
+        const overlayHeight = getRowTop(maxRowIdxRange) - getRowTop(minRowIdxRange) + getRowHeight(maxRowIdxRange);
+        
+        return (
+          <div
+            className="rdg-selection-overlay"
+            style={{
+              // Use grid-column/row to position in the grid, then use transform to offset
+              gridColumn: '1 / -1',
+              gridRow: '1 / -1',
+              position: 'relative',
+              width: overlayWidth,
+              height: overlayHeight,
+              transform: `translate(${overlayLeft}px, ${overlayTop}px)`,
+              pointerEvents: 'none',
+              border: '2px solid var(--rdg-selection-color)',
+              borderRadius: '2px',
+              zIndex: 2,
+              transition: 'transform 0.06s ease-out, width 0.06s ease-out, height 0.06s ease-out',
+              willChange: 'transform, width, height',
+            }}
+          />
+        );
+      })()}
+
+      {/* Range fill handle - small square at bottom-right of selection */}
+      {getRangeFillHandle()}
+
+      {/* Range fill preview overlay - shows where cells will be filled */}
+      {rangeFillPreview && (() => {
+        const minIdx = Math.min(rangeFillPreview.startIdx, rangeFillPreview.endIdx);
+        const maxIdx = Math.max(rangeFillPreview.startIdx, rangeFillPreview.endIdx);
+        const minRowIdxRange = Math.min(rangeFillPreview.startRowIdx, rangeFillPreview.endRowIdx);
+        const maxRowIdxRange = Math.max(rangeFillPreview.startRowIdx, rangeFillPreview.endRowIdx);
+        
+        const startColumn = columns[minIdx];
+        const endColumn = columns[maxIdx];
+        if (!startColumn || !endColumn) return null;
+        
+        const startMetric = columnMetrics.get(startColumn);
+        const endMetric = columnMetrics.get(endColumn);
+        if (!startMetric || !endMetric) return null;
+        
+        const overlayLeft = startMetric.left - scrollLeft;
+        const overlayTop = headerRowsHeight + (topSummaryRowsCount * summaryRowHeight) + getRowTop(minRowIdxRange) - scrollTop;
+        const overlayWidth = endMetric.left + endMetric.width - startMetric.left;
+        const overlayHeight = getRowTop(maxRowIdxRange) - getRowTop(minRowIdxRange) + getRowHeight(maxRowIdxRange);
+        
+        return (
+          <div
+            style={{
+              gridColumn: '1 / -1',
+              gridRow: '1 / -1',
+              position: 'relative',
+              width: overlayWidth,
+              height: overlayHeight,
+              transform: `translate(${overlayLeft}px, ${overlayTop}px)`,
+              pointerEvents: 'none',
+              border: '1px dashed var(--rdg-selection-color)',
+              borderRadius: '2px',
+              backgroundColor: 'rgba(59, 130, 246, 0.05)',
+              zIndex: 2,
+            }}
+          />
+        );
+      })()}
 
       {/* render empty cells that span only 1 column so we can safely measure column widths, regardless of colSpan */}
       {renderMeasuringCells(viewportColumns)}

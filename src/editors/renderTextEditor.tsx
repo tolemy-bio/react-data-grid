@@ -1,3 +1,4 @@
+import { useRef, useCallback } from 'react';
 import { css } from 'ecij';
 
 import type { RenderEditCellProps } from '../types';
@@ -33,27 +34,60 @@ const textEditorInternalClassname = css`
 
 export const textEditorClassname = `rdg-text-editor ${textEditorInternalClassname}`;
 
-function autoFocusAndSelect(input: HTMLInputElement | null) {
-  input?.focus();
-  input?.select();
-}
-
 export default function textTextEditor<TRow, TSummaryRow>({
   row,
   column,
   onRowChange,
   onClose
 }: RenderEditCellProps<TRow, TSummaryRow>) {
-  const cellValue = row[column.key as keyof TRow]
-  // Convert null/undefined to empty string for input value prop
-  const inputValue = cellValue != null ? String(cellValue) : ''
+  // Track the original value when editing started
+  const originalValueRef = useRef<string | null>(null);
+  
+  const cellValue = row[column.key as keyof TRow];
+  const inputValue = cellValue != null ? String(cellValue) : '';
+  
+  // Store original value on first render
+  if (originalValueRef.current === null) {
+    originalValueRef.current = inputValue;
+  }
+  
+  const handleRef = useCallback((input: HTMLInputElement | null) => {
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, []);
+  
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    const isCtrlOrCmd = event.ctrlKey || event.metaKey;
+    
+    // Ctrl+Z: Revert to original value (undo all changes in this edit session)
+    if (isCtrlOrCmd && event.key === 'z' && !event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      // Revert to original value
+      if (originalValueRef.current !== null) {
+        onRowChange({ ...row, [column.key]: originalValueRef.current });
+      }
+      return;
+    }
+    
+    // Ctrl+Shift+Z or Ctrl+Y: Redo - prevent propagation to avoid zone-level redo
+    // (No in-cell redo since we don't track intermediate states)
+    if (isCtrlOrCmd && ((event.key === 'z' && event.shiftKey) || event.key === 'y')) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+  };
   
   return (
     <input
+      ref={handleRef}
       className={textEditorClassname}
-      ref={autoFocusAndSelect}
       value={inputValue}
       onChange={(event) => onRowChange({ ...row, [column.key]: event.target.value })}
+      onKeyDown={handleKeyDown}
       onBlur={() => onClose(true, false)}
     />
   );

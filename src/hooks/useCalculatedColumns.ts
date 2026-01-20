@@ -20,7 +20,7 @@ type MutableCalculatedColumnParent<R, SR> = Omit<Mutable<CalculatedColumnParent<
 type MutableCalculatedColumn<R, SR> = Omit<Mutable<CalculatedColumn<R, SR>>, 'parent'> &
   WithParent<R, SR>;
 
-interface ColumnMetric {
+export interface ColumnMetric {
   width: number;
   left: number;
 }
@@ -266,7 +266,8 @@ export function useCalculatedColumns<R, SR>({
     layoutCssVars,
     headerRowsCount,
     lastFrozenColumnIndex,
-    totalFrozenColumnWidth
+    totalFrozenColumnWidth,
+    columnMetrics
   };
 }
 
