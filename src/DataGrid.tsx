@@ -854,13 +854,18 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
       return;
     }
     
-    // Prevent the default cell selection
+    // Prevent the default cell selection (we handle it ourselves below)
     event.preventGridDefault();
 
     // Start range selection
     const startPos = { rowIdx: args.rowIdx, idx: args.column.idx };
     dragStartPositionRef.current = startPos;
     setIsDragSelecting(true);
+    
+    // IMPORTANT: Also update selectedPosition so keyboard input goes to the correct cell
+    // This fixes the bug where typing after clicking would edit the wrong cell
+    commitEditorChanges();
+    setSelectedPosition({ idx: startPos.idx, rowIdx: startPos.rowIdx, mode: 'SELECT' });
 
     // Set initial range (single cell)
     onSelectedRangeChange({
@@ -1387,7 +1392,7 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
 
     return (
       <EditCell
-        key={column.key}
+        key={`${column.key}-${rowIdx}`}
         column={column}
         colSpan={colSpan}
         row={row}

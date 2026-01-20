@@ -40,14 +40,20 @@ export default function textTextEditor<TRow, TSummaryRow>({
   onRowChange,
   onClose
 }: RenderEditCellProps<TRow, TSummaryRow>) {
-  // Track the original value when editing started
+  // Track the original value and which cell we're editing
   const originalValueRef = useRef<string | null>(null);
+  const cellKeyRef = useRef<string | null>(null);
   
   const cellValue = row[column.key as keyof TRow];
   const inputValue = cellValue != null ? String(cellValue) : '';
   
-  // Store original value on first render
-  if (originalValueRef.current === null) {
+  // Create a unique key for this cell to detect when we switch cells
+  // Use column.key since row identity might not be stable
+  const currentCellKey = column.key;
+  
+  // Reset original value when switching to a different cell
+  if (cellKeyRef.current !== currentCellKey) {
+    cellKeyRef.current = currentCellKey;
     originalValueRef.current = inputValue;
   }
   
