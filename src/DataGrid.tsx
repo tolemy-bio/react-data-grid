@@ -849,7 +849,15 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
     if (event.buttons !== 1) {
       return;
     }
-    
+
+    // TOL-257: Don't hijack mousedowns inside an active cell editor — let the
+    // browser handle native text selection (e.g. dragging to select a substring
+    // to edit). The editing cell renders its own input/textarea.
+    const downTarget = event.target as HTMLElement | null;
+    if (downTarget?.closest('input, textarea, [contenteditable="true"], .rdg-editor-container')) {
+      return;
+    }
+
     // Prevent the default cell selection
     event.preventGridDefault();
 
@@ -866,9 +874,27 @@ export function DataGrid<R, SR = unknown, K extends Key = Key>(props: DataGridPr
       endIdx: startPos.idx
     });
 
+    // TOL-257: Only extend to a multi-cell range once the pointer has moved past
+    // a small threshold, so a plain click (or double-click to enter edit) isn't
+    // treated as a drag-select.
+    const RANGE_DRAG_THRESHOLD = 5;
+    const downX = event.clientX;
+    const downY = event.clientY;
+    let dragExceededThreshold = false;
+
     // Add window-level mouse move and up handlers
     const handleMouseMove = (e: MouseEvent) => {
       if (!dragStartPositionRef.current) return;
+
+      if (!dragExceededThreshold) {
+        if (
+          Math.abs(e.clientX - downX) <= RANGE_DRAG_THRESHOLD &&
+          Math.abs(e.clientY - downY) <= RANGE_DRAG_THRESHOLD
+        ) {
+          return;
+        }
+        dragExceededThreshold = true;
+      }
 
       const gridEl = gridRef.current;
       if (!gridEl) return;
